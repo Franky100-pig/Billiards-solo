@@ -6,6 +6,17 @@
 
 const COLOR_VALUES = { 2: "yellow", 3: "green", 4: "brown", 5: "blue", 6: "pink", 7: "black" };
 const COLOR_ORDER = [2, 3, 4, 5, 6, 7];   // ascending, end-game sequence
+// Foul codes are what the tests assert on; these are what the player reads.
+const FOUL_TEXT = {
+  MISS: "no ball hit",
+  WRONG_BALL_FIRST: "wrong ball first",
+  IN_OFF: "cue ball in off",
+  COLOUR_POTTED_EARLY: "colour potted while a red was on",
+  COLOUR_WITH_RED: "red and colour in the same shot",
+  RED_POTTED_WHEN_COLOUR_ON: "red potted when a colour was on",
+  MULTIPLE_COLOURS: "more than one colour potted",
+  WRONG_COLOUR_ORDER: "colour potted out of order",
+};
 
 /**
  * Standard snooker spots on a W x H playing surface.
@@ -37,6 +48,8 @@ class SnookerGame {
     this.is_bot[1 - human_is_player] = true;
     this.current = 0;
     this.scores = [0, 0];
+    this.breaks = [0, 0];               // points in the current visit, per player
+    this.high_breaks = [0, 0];
     this.reds_remaining = 15;
     this.colors_down = new Set();       // permanently potted colours
     this.phase = "red";                 // "red" or "color"
@@ -80,16 +93,20 @@ class SnookerGame {
   cue() { return this.world.cueBall(); }
 
   on_balls() {
+    // Snooker alternates: red, then a colour of the striker's choice, then a
+    // red again. `phase` carries that alternation, so the bot's target search
+    // and the UI's "on" indicator read the same answer.
     const w = this.world;
     if (this.reds_remaining > 0) {
-      return w.balls.filter(b => b.kind === "red" && !b.pocketed);
-    }
-    for (const val of COLOR_ORDER) {
-      if (!this.colors_down.has(val)) {
-        return w.balls.filter(b => b.kind === "color" && b.number === val && !b.pocketed);
+      if (this.phase === "red") {
+        return w.balls.filter(b => b.kind === "red" && !b.pocketed);
       }
+      return w.balls.filter(b => b.kind === "color"
+        && !this.colors_down.has(b.number) && !b.pocketed);
     }
-    return [];
+    const up = COLOR_ORDER.filter(c => !this.colors_down.has(c));
+    if (up.length === 0) return [];
+    return w.balls.filter(b => b.kind === "color" && b.number === up[0] && !b.pocketed);
   }
 
   _legal_first_numbers() {
@@ -98,14 +115,14 @@ class SnookerGame {
         .filter(b => (b.kind === "red" || b.kind === "color") && !b.pocketed)
         .map(b => b.number));
     }
-    if (this.reds_remaining > 0) {
-      if (this.phase === "red") return new Set([1]);
-      return new Set(this.world.balls
-        .filter(b => b.kind === "color" && !this.colors_down.has(b.number))
-        .map(b => b.number));
-    }
-    const low = Math.min(...COLOR_ORDER.filter(c => !this.colors_down.has(c)));
-    return new Set([low]);
+    return new Set(this.on_balls().map(b => b.number));
+  }
+
+  /** Points still on the table: each red is worth a red + black, then 27. */
+  points_left() {
+    if (this.reds_remaining > 0) return this.reds_remaining * 8 + 27;
+    return COLOR_ORDER.filter(v => !this.colors_down.has(v))
+      .reduce((a, v) => a + v, 0);
   }
 
   value(number) {
@@ -189,6 +206,10 @@ class SnookerGame {
 
     const fouls = [];
     const on_nums = this._legal_first_numbers();
+    // What was "on" is decided by the state BEFORE the shot: a red potted this
+    // shot must not retroactively make the colour the legal target.
+    const was_phase = this.phase;
+    const reds_before = this.reds_remaining;
 
     if (first === null) fouls.push("MISS");
     else if (!this.free_ball && !on_nums.has(first)) fouls.push("WRONG_BALL_FIRST");
@@ -200,48 +221,55 @@ class SnookerGame {
 
     // --- table state must stay consistent even when a foul occurs ---
     if (potted_reds.length > 0) {
-      this.reds_remaining -= potted_reds.length;
-      if (this.reds_remaining < 0) this.reds_remaining = 0;
+      this.reds_remaining = Math.max(0, this.reds_remaining - potted_reds.length);
     }
     if (this.reds_remaining > 0 && potted_colors.length > 0) {
       this._respot_colors(potted_colors);
     }
-    this.phase = this.reds_remaining > 0 ? "red" : "color";
 
     // --- scoring & pot legality (only when no foul) ---
     let scored = 0;
-    let potted_correct = false;
+    let next_phase = this.reds_remaining > 0 ? "red" : "color";
+
     if (fouls.length === 0) {
-      if (this.reds_remaining > 0) {
-        if (potted_reds.length > 0) {
-          scored += potted_reds.length;
-          potted_correct = true;
-          if (potted_colors.length > 0) scored += Math.max(...potted_colors);
-        } else if (potted_colors.length > 0 && !this.free_ball) {
+      if (reds_before > 0 && was_phase === "red") {
+        if (potted_reds.length > 0 && potted_colors.length > 0) {
+          fouls.push("COLOUR_WITH_RED");
+        } else if (potted_reds.length > 0) {
+          scored += potted_reds.reduce((a, n) => a + this.value(n), 0);
+          next_phase = "color";
+        } else if (potted_colors.length > 0) {
           fouls.push("COLOUR_POTTED_EARLY");
         }
+      } else if (reds_before > 0) {
+        if (potted_reds.length > 0) {
+          fouls.push("RED_POTTED_WHEN_COLOUR_ON");
+        } else if (potted_colors.length > 1) {
+          fouls.push("MULTIPLE_COLOURS");
+        } else if (potted_colors.length === 1) {
+          scored += this.value(potted_colors[0]);
+          next_phase = "red";
+        }
       } else {
-        if (potted_colors.length > 0 && potted_reds.length === 0) {
-          const val = Math.max(...potted_colors);
-          const low = Math.min(...COLOR_ORDER.filter(c => !this.colors_down.has(c)));
-          if (val === low) {
+        // end game: colours in ascending order, and they stay down
+        if (potted_reds.length > 0) {
+          fouls.push("RED_POTTED_WHEN_COLOUR_ON");
+        } else if (potted_colors.length > 1) {
+          fouls.push("MULTIPLE_COLOURS");
+        } else if (potted_colors.length === 1) {
+          const val = potted_colors[0];
+          const up = COLOR_ORDER.filter(c => !this.colors_down.has(c));
+          if (up.length > 0 && val === up[0]) {
             scored += val;
-            potted_correct = true;
-            this.colors_down.add(val);
-            if (val === 7) this._end_frame();
+              this.colors_down.add(val);
           } else {
             fouls.push("WRONG_COLOUR_ORDER");
             this._respot_colors(potted_colors);
           }
-        } else if (potted_reds.length > 0) {
-          fouls.push("RED_POTTED_WHEN_COLOUR_ON");
-          this._respot_colors(potted_colors);
         }
       }
-    } else {
-      if (this.reds_remaining === 0 && potted_colors.length > 0) {
-        this._respot_colors(potted_colors);
-      }
+    } else if (this.reds_remaining === 0 && potted_colors.length > 0) {
+      this._respot_colors(potted_colors);
     }
 
     if (fouls.length > 0) {
@@ -251,30 +279,42 @@ class SnookerGame {
         ? Math.max(...potted_nums.map(n => this.value(n))) : 0;
       const penalty = Math.max(4, firstVal, pottedMax);
       this.scores[opp] += penalty;
+      this.breaks[player] = 0;
       this.free_ball = true;
       this.ball_in_hand = cue_sunk;
       if (cue_sunk) this._respot_cue();
-      this.message = (`Player ${player + 1} foul (+${penalty} to P${opp + 1}): `
-        + `${fouls.join(", ")}.`);
+      this.phase = next_phase;
+      this.message = (`P${player + 1} foul, +${penalty} to P${opp + 1} — `
+        + `${fouls.map(f => FOUL_TEXT[f] || f).join(", ")}. `
+        + `${this.scores[0]}-${this.scores[1]}.`);
       this.current = opp;
     } else {
       this.foul = false;
       this.scores[player] += scored;
+      this.phase = next_phase;
       this.free_ball = false;
       this.ball_in_hand = false;
-      if (potted_correct) {
-        this.message = (`Player ${player + 1} pots (+${scored}). `
-          + `Score ${this.scores[0]}-${this.scores[1]}.`);
+      if (scored > 0) {
+        this.breaks[player] += scored;
+        this.high_breaks[player] = Math.max(this.high_breaks[player], this.breaks[player]);
+        this.message = (`P${player + 1} pots +${scored} `
+          + `(break ${this.breaks[player]}). `
+          + `${this.scores[0]}-${this.scores[1]}.`);
       } else {
-        this.message = (`Player ${player + 1} misses. `
-          + `Score ${this.scores[0]}-${this.scores[1]}.`);
+        this.breaks[player] = 0;
+        this.message = (`P${player + 1} misses. `
+          + `${this.scores[0]}-${this.scores[1]}.`);
         this.current = opp;
       }
     }
 
+    this._check_frame();
+
     return {
       foul: fouls.length > 0, fouls, scored, pocketed, first,
-      scores: this.scores.slice(), turn: this.current, reds: this.reds_remaining,
+      scores: this.scores.slice(), breaks: this.breaks.slice(),
+      phase: this.phase, left: this.points_left(),
+      turn: this.current, reds: this.reds_remaining, winner: this.winner,
     };
   }
 
@@ -325,14 +365,23 @@ class SnookerGame {
     cue.vx = cue.vy = 0.0;
   }
 
-  _end_frame() {
-    if (this.scores[0] === this.scores[1]) {
-      this.winner = null;
-      this.message = "Frame tie — re-spot black (simplified draw).";
+  _check_frame() {
+    // Two ways a frame is decided: every ball is gone, or one player leads by
+    // more points than are still on the table. The second is what makes the
+    // scoreboard mean something — it turns "playing on" into "decided".
+    if (this.winner !== null) return;
+    const left = this.points_left();
+    if (left <= 0) {
+      if (this.scores[0] === this.scores[1]) {
+        this.winner = null;
+        this.message = "Frame tie — re-spot black (simplified draw).";
+        return;
+      }
+    } else if (Math.abs(this.scores[0] - this.scores[1]) <= left) {
       return;
     }
     this.winner = this.scores[0] > this.scores[1] ? 0 : 1;
-    this.message = `Frame over — Player ${this.winner + 1} wins `
+    this.message = `Frame over — P${this.winner + 1} wins `
       + `${this.scores[this.winner]}-${this.scores[1 - this.winner]}.`;
   }
 }
