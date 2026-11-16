@@ -1643,12 +1643,52 @@ class App {
     this._text("spin", cx - R - 9, cy + 4, 10.5, "#8b929e", "right", 600);
   }
 
+  /**
+   * Snooker needs a scoreboard rather than a sentence: two names, two scores,
+   * whose visit it is, the break, what is on, and what is still available.
+   * Every number here comes from the rules layer — nothing is counted twice.
+   */
+  _renderScoreboard() {
+    const ctx = this.ctx;
+    const g = this.game;
+    const w = 222, h = 52, y = 8;
+    const cards = [
+      { x: 20, name: "YOU", score: g.scores[0], brk: g.breaks[0], active: g.current === 0 },
+      { x: WIN_W - 20 - w, name: "BOT", score: g.scores[1], brk: g.breaks[1], active: g.current === 1 },
+    ];
+    for (const c of cards) {
+      ctx.fillStyle = c.active ? "rgba(90,200,122,.10)" : "rgba(255,255,255,.045)";
+      this._roundRect(c.x, y, w, h, 9); ctx.fill();
+      ctx.strokeStyle = c.active ? "rgba(90,200,122,.55)" : "rgba(255,255,255,.10)";
+      ctx.lineWidth = 1.3;
+      this._roundRect(c.x, y, w, h, 9); ctx.stroke();
+
+      this._text(c.name, c.x + 14, y + 19, 11, c.active ? "#8fe0ae" : "#8b929e", "left", 600);
+      this._text(c.brk > 0 ? `break ${c.brk}` : "break —",
+        c.x + 14, y + 42, 11, c.brk > 0 ? "#c2c8d3" : "#6f7783", "left", 400);
+      this._text(String(c.score), c.x + w - 14, y + 42, 27, "#eef1f5", "right", 700);
+    }
+
+    // --- centre: what is on, and how much is left -----------------------
+    const midX = WIN_W / 2;
+    let onLabel, onColor;
+    if (g.reds_remaining > 0) {
+      if (g.phase === "red") { onLabel = "RED"; onColor = "#d4454f"; }
+      else { onLabel = "COLOUR"; onColor = "#e1e6ee"; }
+    } else {
+      const low = COLOR_ORDER.find(c => !g.colors_down.has(c));
+      onLabel = (COLOR_VALUES[low] || "—").toUpperCase();
+      onColor = low === 7 ? "#c8ccd4" : rgb(SNOOKER_COLORS[low] || [200, 200, 200]);
+    }
+    this._text(`REDS ${g.reds_remaining}`, midX, 22, 11, "#8b929e", "center", 600);
+    this._text(`ON ${onLabel}`, midX, 41, 13.5, onColor, "center", 700);
+    this._text(`${g.points_left()} LEFT`, midX, 57, 10, "#6f7783", "center", 600);
+  }
+
   _renderHud() {
     const g = this.game;
-    let txt;
     if (this.snooker) {
-      txt = `Snooker   |   P1 (You) ${g.scores[0]} — ${g.scores[1]} P2 (Bot)   `
-        + `|   reds ${g.reds_remaining}   |   ${this.difficulty}`;
+      this._renderScoreboard();
     } else {
       const tag = (p) => {
         if (g.groups[p] === null) return "open";
@@ -1657,9 +1697,9 @@ class App {
         const n = nums.filter(x => g.pocketed.has(x)).length;
         return `${g.groups[p]} ${n}/7`;
       };
-      txt = `8-Ball   |   You: ${tag(0)}     Bot: ${tag(1)}     ${this.difficulty}`;
+      this._text(`8-Ball   |   You: ${tag(0)}     Bot: ${tag(1)}     ${this.difficulty}`,
+        20, 28, 19, "#e1e6ee", "left", 600);
     }
-    this._text(txt, 20, 28, 19, "#e1e6ee", "left", 600);
 
     let msg;
     if (this.phase === "over") msg = g.message;
@@ -1678,7 +1718,8 @@ class App {
       const who = this._humanTurn() ? "Your turn" : "Bot's turn";
       msg = `${who} — ${g.message}`;
     }
-    this._text(msg, 20, 54, 14.5, "#c2c8d3", "left", 400);
+    this._text(msg, 20, this.snooker ? 73 : 54, this.snooker ? 13 : 14.5,
+      "#c2c8d3", "left", 400);
 
     if (this.phase === "play" && this._humanTurn() && !this.await_place && !this.simulating) {
       this._text("aim with the mouse  ·  press, then drag back to load  ·  "
