@@ -92,7 +92,11 @@ class App:
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("dejavusans", 20)
         self.small = pygame.font.SysFont("dejavusans", 15)
+        self.smallb = pygame.font.SysFont("dejavusans", 15, bold=True)
+        self.tiny = pygame.font.SysFont("dejavusans", 12)
         self.big = pygame.font.SysFont("dejavusans", 30)
+        # the scoreboard figure is the loudest number on the screen
+        self.scorefont = pygame.font.SysFont("dejavusans", 27, bold=True)
         # big, bold, and rendered once per number: the ball numerals are scaled
         # down from this, so starting small would just look blurry
         self.numfont = pygame.font.SysFont("dejavusans", NUMERAL_BASE_PX, bold=True)
@@ -787,12 +791,61 @@ class App:
             pygame.draw.rect(self.screen, (90, 200, 120),
                              (bx, by, int(bw * frac), bh))
 
+    def _render_scoreboard(self):
+        """Snooker gets numbers, not a sentence.
+
+        Two cards (name, score, the break in progress, and who is at the
+        table), the state of the table in the middle, and what is on in the
+        ball's own colour. Everything is read from the rules object.
+        """
+        g = self.game
+        w, h, y = 222, 52, 8
+        cards = (
+            (20, "YOU", g.scores[0], g.breaks[0], g.current == 0),
+            (WIN_W - 20 - w, "BOT", g.scores[1], g.breaks[1], g.current == 1),
+        )
+        for x, name, score, brk, active in cards:
+            panel = pygame.Surface((w, h), pygame.SRCALPHA)
+            panel.fill((90, 200, 122, 26) if active else (255, 255, 255, 12))
+            self.screen.blit(panel, (x, y))
+            pygame.draw.rect(self.screen,
+                             (90, 200, 122) if active else (58, 62, 68),
+                             pygame.Rect(x, y, w, h), 1, border_radius=9)
+            nt = self.tiny.render(name, True,
+                                  (143, 224, 174) if active else (139, 146, 158))
+            self.screen.blit(nt, (x + 14, y + 7))
+            bt = self.tiny.render(f"break {brk}" if brk > 0 else "break —", True,
+                                  (194, 200, 211) if brk > 0 else (111, 119, 131))
+            self.screen.blit(bt, (x + 14, y + 31))
+            st = self.scorefont.render(str(score), True, (238, 241, 245))
+            self.screen.blit(st, (x + w - 14 - st.get_width(), y + h - 8 - st.get_height()))
+
+        # --- centre: what is on, and how much is left ---------------------
+        mid = WIN_W // 2
+        if g.reds_remaining > 0:
+            if g.phase == "red":
+                on_label, on_col = "RED", (212, 69, 79)
+            else:
+                on_label, on_col = "COLOUR", (225, 230, 238)
+        else:
+            up = [c for c in range(2, 8) if c not in g.colors_down]
+            low = up[0] if up else 0
+            on_label = {2: "YELLOW", 3: "GREEN", 4: "BROWN", 5: "BLUE",
+                        6: "PINK", 7: "BLACK"}.get(low, "—")
+            on_col = (200, 204, 212) if low in (0, 7) else SNOOKER_COLORS.get(low, (200, 200, 200))
+
+        def mid_text(surf, top):
+            self.screen.blit(surf, (mid - surf.get_width() // 2, top))
+
+        mid_text(self.tiny.render(f"REDS {g.reds_remaining}", True, (139, 146, 158)), 11)
+        mid_text(self.smallb.render(f"ON {on_label}", True, on_col), 28)
+        mid_text(self.tiny.render(f"{g.points_left()} LEFT", True, (111, 119, 131)), 49)
+
     def _render_hud(self):
         g = self.game
         y = 16
         if self.snooker:
-            txt = (f"Snooker  |  P1(You) {g.scores[0]}  -  {g.scores[1]} P2(Bot)  "
-                   f"| reds {g.reds_remaining}  | {self.difficulty}")
+            self._render_scoreboard()
         else:
             grp0 = g.groups[0]
             grp1 = g.groups[1]
@@ -803,8 +856,8 @@ class App:
                     else sum(1 for n in range(9, 16) if n in g.pocketed)
                 return f"{g.groups[p]} {n}/7"
             txt = (f"8-Ball  |  You: {tag(0)}   Bot: {tag(1)}   {self.difficulty}")
-        t = self.font.render(txt, True, (225, 230, 238))
-        self.screen.blit(t, (20, y))
+            t = self.font.render(txt, True, (225, 230, 238))
+            self.screen.blit(t, (20, y))
         # turn / message
         if self.phase == "over":
             msg = g.message
@@ -821,7 +874,9 @@ class App:
             who = "Your turn" if self._human_turn() else "Bot's turn"
             msg = f"{who} — {g.message}"
         mt = self.small.render(msg, True, (200, 205, 215))
-        self.screen.blit(mt, (20, HUD_TOP + 8))
+        # snooker's scoreboard owns the top of the screen, so its message sits
+        # just under the cards instead of on the rail
+        self.screen.blit(mt, (20, 61 if self.snooker else HUD_TOP + 8))
         self._render_spin_widget()
 
     def _render_spin_widget(self):
