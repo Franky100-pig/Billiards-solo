@@ -21,6 +21,17 @@ from physics import (Ball, make_snooker_world,
 
 COLOR_VALUES = {2: "yellow", 3: "green", 4: "brown", 5: "blue", 6: "pink", 7: "black"}
 COLOR_ORDER = [2, 3, 4, 5, 6, 7]   # ascending, end-game sequence
+# Foul codes are what the tests assert on; these are what the player reads.
+FOUL_TEXT = {
+    "MISS": "no ball hit",
+    "WRONG_BALL_FIRST": "wrong ball first",
+    "IN_OFF": "cue ball in off",
+    "COLOUR_POTTED_EARLY": "colour potted while a red was on",
+    "COLOUR_WITH_RED": "red and colour in the same shot",
+    "RED_POTTED_WHEN_COLOUR_ON": "red potted when a colour was on",
+    "MULTIPLE_COLOURS": "more than one colour potted",
+    "WRONG_COLOUR_ORDER": "colour potted out of order",
+}
 
 
 def snooker_spots(W: float, H: float) -> dict:
@@ -54,6 +65,8 @@ class SnookerGame:
         self.is_bot[1 - human_is_player] = True
         self.current = 0
         self.scores = [0, 0]
+        self.breaks = [0, 0]            # points in the current visit, per player
+        self.high_breaks = [0, 0]
         self.reds_remaining = 15
         self.colors_down: set = set()          # permanently potted colours
         self.phase = "red"                      # "red" or "color"
@@ -96,32 +109,39 @@ class SnookerGame:
     def on_balls(self) -> List[Ball]:
         """Balls that are legally 'on' for the current striker.
 
-        Simplified model: while any reds remain, a red is always 'on'
-        (we do not alternate red/colour per shot — see findings §4). Once the
-        reds are cleared, the lowest colour not yet down is 'on'.
+        Snooker alternates: a red, then a colour of the striker's choice, then a
+        red again. `self.phase` carries that alternation, so the same method
+        serves the bot's target search and the UI's "on" indicator.
         """
         w = self.world
         if self.reds_remaining > 0:
-            return [b for b in w.balls if b.kind == "red" and not b.pocketed]
-        for val in COLOR_ORDER:
-            if val not in self.colors_down:
-                return [b for b in w.balls if b.kind == "color"
-                        and b.number == val and not b.pocketed]
-        return []
+            if self.phase == "red":
+                return [b for b in w.balls if b.kind == "red" and not b.pocketed]
+            return [b for b in w.balls if b.kind == "color"
+                    and b.number not in self.colors_down and not b.pocketed]
+        up = [c for c in COLOR_ORDER if c not in self.colors_down]
+        if not up:
+            return []
+        return [b for b in w.balls if b.kind == "color"
+                and b.number == up[0] and not b.pocketed]
 
     def _legal_first_numbers(self) -> set:
-        """Numbers that may legally be struck first THIS turn (state-based,
-        independent of balls already pocketed during the shot)."""
+        """Numbers that may legally be struck first THIS turn."""
         if self.free_ball:
             return {b.number for b in self.world.balls
                     if b.kind in ("red", "color") and not b.pocketed}
+        return {b.number for b in self.on_balls()}
+
+    def points_left(self) -> int:
+        """Points still on the table.
+
+        While reds remain, every red is worth a red plus a black (8), and the
+        six colours add 27 — that is the standard "points remaining" figure the
+        scoreboard shows and the frame-decided test uses.
+        """
         if self.reds_remaining > 0:
-            if self.phase == "red":
-                return {1}
-            return {b.number for b in self.world.balls
-                    if b.kind == "color" and b.number not in self.colors_down}
-        low = min(c for c in COLOR_ORDER if c not in self.colors_down)
-        return {low}
+            return self.reds_remaining * 8 + 27
+        return sum(v for v in COLOR_ORDER if v not in self.colors_down)
 
     def value(self, number: int) -> int:
         if number == 1:
@@ -191,6 +211,10 @@ class SnookerGame:
 
         fouls: List[str] = []
         on_nums = self._legal_first_numbers()
+        # What was "on" is decided by the state BEFORE the shot: a red potted
+        # this shot must not retroactively make the colour the legal target.
+        was_phase = self.phase
+        reds_before = self.reds_remaining
 
         # first-contact legality
         if first is None:
@@ -214,47 +238,57 @@ class SnookerGame:
         # with the balls actually on the table (caused the bot to chase
         # phantom reds during bot-vs-bot play).
         if potted_reds:
-            self.reds_remaining -= len(potted_reds)
-            if self.reds_remaining < 0:
-                self.reds_remaining = 0
+            self.reds_remaining = max(0, self.reds_remaining - len(potted_reds))
         # Any colour pocketed while reds remain must be re-spotted: it cannot
         # legitimately stay down during the red phase (foul or not).
         if self.reds_remaining > 0 and potted_colors:
             self._respot_colors(potted_colors)
-        # Derive the "on" phase from the remaining reds (simplified model:
-        # reds are always "on" until cleared, then colours in ascending order).
-        self.phase = "red" if self.reds_remaining > 0 else "color"
 
         # --- scoring & pot legality (only when no foul) ---
+        # after a legal pot the striker stays at the table; a miss hands the
+        # next visit to the opponent with a red on.
         scored = 0
         potted_correct = False
+        next_phase = "red" if self.reds_remaining > 0 else "color"
+
         if not fouls:
-            if self.reds_remaining > 0:
-                # red phase: a red (optionally with one bonus colour) is "on"
-                if potted_reds:
-                    scored += len(potted_reds)
+            if reds_before > 0 and was_phase == "red":
+                if potted_reds and potted_colors:
+                    fouls.append("COLOUR_WITH_RED")
+                elif potted_reds:
+                    scored += sum(self.value(n) for n in potted_reds)
                     potted_correct = True
-                    if potted_colors:
-                        scored += max(potted_colors)
-                elif potted_colors and not self.free_ball:
+                    next_phase = "color"          # a colour is on next
+                elif potted_colors:
                     fouls.append("COLOUR_POTTED_EARLY")
+            elif reds_before > 0:
+                # colour phase: nominate one colour, it always comes back up
+                if potted_reds:
+                    fouls.append("RED_POTTED_WHEN_COLOUR_ON")
+                elif len(potted_colors) > 1:
+                    fouls.append("MULTIPLE_COLOURS")
+                elif potted_colors:
+                    scored += self.value(potted_colors[0])
+                    potted_correct = True
+                    next_phase = "red"            # red on next
+                    # (already re-spotted above, along with every other colour
+                    # pocketed while reds remain)
             else:
-                # end game: colours in ascending order
-                if potted_colors and not potted_reds:
-                    val = max(potted_colors)
-                    low = min(c for c in COLOR_ORDER if c not in self.colors_down)
-                    if val == low:
+                # end game: colours in ascending order, and they stay down
+                if potted_reds:
+                    fouls.append("RED_POTTED_WHEN_COLOUR_ON")
+                elif len(potted_colors) > 1:
+                    fouls.append("MULTIPLE_COLOURS")
+                elif potted_colors:
+                    val = potted_colors[0]
+                    up = [c for c in COLOR_ORDER if c not in self.colors_down]
+                    if up and val == up[0]:
                         scored += val
                         potted_correct = True
                         self.colors_down.add(val)
-                        if val == 7:  # black potted last
-                            self._end_frame()
                     else:
                         fouls.append("WRONG_COLOUR_ORDER")
                         self._respot_colors(potted_colors)
-                elif potted_reds:
-                    fouls.append("RED_POTTED_WHEN_COLOUR_ON")
-                    self._respot_colors(potted_colors)
         else:
             # foul: a colour pocketed in the end game must also be re-spotted
             if self.reds_remaining == 0 and potted_colors:
@@ -266,30 +300,44 @@ class SnookerGame:
             penalty = max(4, self.value(first) if first else 0,
                           max([self.value(n) for n in potted_nums], default=0))
             self.scores[opp] += penalty
+            self.breaks[player] = 0
             self.free_ball = True
             self.ball_in_hand = cue_sunk
             if cue_sunk:
                 self._respot_cue()
-            self.message = (f"Player {player+1} foul (+{penalty} to P{opp+1}): "
-                            f"{', '.join(fouls)}.")
+            self.phase = next_phase
+            self.message = (f"P{player+1} foul, +{penalty} to P{opp+1} — "
+                            f"{', '.join(FOUL_TEXT.get(f, f) for f in fouls)}. "
+                            f"{self.scores[0]}-{self.scores[1]}.")
             self.current = opp
         else:
             self.foul = False
             self.scores[player] += scored
+            self.phase = next_phase
             self.free_ball = False
             self.ball_in_hand = False
-            if potted_correct:
-                self.message = (f"Player {player+1} pots (+{scored}). "
-                                f"Score {self.scores[0]}-{self.scores[1]}.")
+            if scored:
+                self.breaks[player] += scored
+                self.high_breaks[player] = max(self.high_breaks[player],
+                                               self.breaks[player])
+                self.message = (f"P{player+1} pots +{scored} "
+                                f"(break {self.breaks[player]}). "
+                                f"{self.scores[0]}-{self.scores[1]}.")
                 # same player continues when a ball was legally potted
             else:
-                self.message = (f"Player {player+1} misses. "
-                                f"Score {self.scores[0]}-{self.scores[1]}.")
+                self.breaks[player] = 0
+                self.message = (f"P{player+1} misses. "
+                                f"{self.scores[0]}-{self.scores[1]}.")
                 self.current = opp
+
+        self._check_frame()
 
         result = {"foul": bool(fouls), "fouls": fouls, "scored": scored, "pocketed": pocketed,
                   "first": first, "scores": list(self.scores),
-                  "turn": self.current, "reds": self.reds_remaining}
+                  "breaks": list(self.breaks), "phase": self.phase,
+                  "left": self.points_left(),
+                  "turn": self.current, "reds": self.reds_remaining,
+                  "winner": self.winner}
         return result
 
     def _respot_colors(self, vals: List[int]) -> None:
@@ -337,13 +385,25 @@ class SnookerGame:
         cue.vx = cue.vy = 0.0
         cue.wx = cue.wy = cue.wz = 0.0
 
-    def _end_frame(self) -> None:
-        # frame ends when black is potted and all colours down
-        if self.scores[0] == self.scores[1]:
-            # tie-break: re-spot black and continue (simplified: declare draw)
-            self.winner = None
-            self.message = "Frame tie — re-spot black (simplified draw)."
+    def _check_frame(self) -> None:
+        """Close the frame when it can no longer be won.
+
+        Two ways: every ball is gone, or one player leads by more points than
+        are still on the table. The second one is what makes a scoreboard
+        meaningful — it is the rule that turns "we are playing on" into
+        "this is decided".
+        """
+        if self.winner is not None:
             return
+        left = self.points_left()
+        if left <= 0:
+            if self.scores[0] == self.scores[1]:
+                self.winner = None
+                self.message = "Frame tie — re-spot black (simplified draw)."
+                return
+        else:
+            if abs(self.scores[0] - self.scores[1]) <= left:
+                return
         self.winner = 0 if self.scores[0] > self.scores[1] else 1
-        self.message = f"Frame over — Player {self.winner+1} wins " \
-                       f"{self.scores[self.winner]}-{self.scores[1-self.winner]}."
+        self.message = (f"Frame over — P{self.winner + 1} wins "
+                        f"{self.scores[self.winner]}-{self.scores[1 - self.winner]}.")
