@@ -120,7 +120,7 @@ function legalise(world, angle, power) {
     const wc = world.clone();
     wc.beginShot();
     wc.shoot(wc.cueBall(), angle, pw);
-    wc.simulate(1.0 / 180.0, 4000);
+    wc.simulate(1.0 / 240.0, 4000);
     return wc;
   };
   let wc = sim(power);
