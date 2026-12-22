@@ -128,7 +128,7 @@ def legalise(world: World, angle: float, power: float):
         wc = world.clone()
         wc.begin_shot()
         wc.shoot(wc.cue_ball(), angle, pw)
-        wc.simulate(h=1.0 / 300.0, max_steps=4500)
+        wc.simulate(h=1.0 / 240.0, max_steps=4500)
         return wc
 
     wc = sim(power)

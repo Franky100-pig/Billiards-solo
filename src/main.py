@@ -37,10 +37,14 @@ WIN_W, WIN_H = 960, 660
 HUD_TOP, HUD_BOTTOM = 78, 56
 RAIL = 26
 FPS = 60
-ANIM_H = 1.0 / 360.0          # physics substep for the animated shot
-SUBSTEPS_PER_FRAME = 16        # ~5760 substeps/sec -> shots resolve in ~1-3 s
-MAX_LAUNCH = 2000.0           # u/s at full pull
-MIN_LAUNCH = 160.0
+# 240 Hz, four substeps per 60 Hz frame = exactly 1/60 s of table time per
+# frame. The old 16 x 1/360 ran 2.67x fast and made every stroke look like a
+# pinball; the web build has used real time since REA §11.5. Keep both builds
+# on the same clock or the same stroke behaves differently in each.
+ANIM_H = 1.0 / 240.0
+SUBSTEPS_PER_FRAME = 4
+MAX_LAUNCH = 1350.0           # u/s at full pull (same as the web build)
+MIN_LAUNCH = 40.0
 MAX_DRAG = 230.0              # px of pull for full power
 
 # Printed features, as the cosine of the half-angle of the cap they occupy.
@@ -129,9 +133,10 @@ class App:
         self.power = 0.0
         # Tip offset on the cue ball face, in ball radii: [english, follow].
         # follow < 0 is draw, > 0 is follow; english < 0 is left, > 0 is right.
-        # Arrows move it; it persists between shots the way a real cueing
-        # habit does, and the default matches the web build's dial.
-        self.spin = [0.0, SPIN_DEFAULT]
+        # Starts dead centre, like the web dial, and is consumed after every
+        # stroke — a setting that carries over is invisible and explodes the
+        # memory of what the next shot will do.
+        self.spin = [0.0, 0.0]
 
         # menu button rects
         self._build_menu()
@@ -181,6 +186,7 @@ class App:
         self.pull_len = 0.0
         self.pending_bot = False
         self.await_place = self.game.ball_in_hand
+        self.spin = [0.0, 0.0]          # a new frame starts from dead centre
 
     # -- input -------------------------------------------------------------
     def on_click(self, pos):
@@ -252,30 +258,53 @@ class App:
         if cue is None:
             return
         self.game.launch(self.aim_angle, self.power, (self.spin[0], self.spin[1]))
+        # Every stroke consumes its english. Without this the dial setting
+        # leaks into the next shot and the cue ball keeps drawing or following
+        # long after the player forgot they dialled it — exactly the "weird
+        # spin route" that is impossible to predict. The web build does the
+        # same reset in _strike().
+        self.spin = [0.0, 0.0]
         self.simulating = True
 
     def _human_turn(self):
         return self.game.current == 0
 
-    def adjust_spin(self, key):
+    def adjust_spin(self, key, fine=False):
         """Move the tip offset on the cue-ball face.
 
-        Only the human can do this: the bot's stroke is chosen by its search, and
-        the web build's bot lets the shot default handle spin too.
+        Only the human can do this: the bot's stroke is chosen by its search,
+        and the web build's bot lets the shot default handle spin too. One step
+        is 0.2 R (Shift = 0.05 R), and the tip is projected back onto the unit
+        disc rather than clamped per axis — otherwise holding two arrows parks
+        it at a corner that is outside the ball entirely.
         """
-        step = 0.12
+        step = 0.05 if fine else 0.2
+        dx = dy = 0.0
         if key == pygame.K_UP:
-            self.spin[1] = min(1.0, self.spin[1] + step)      # follow
+            dy = step                                         # follow
         elif key == pygame.K_DOWN:
-            self.spin[1] = max(-1.0, self.spin[1] - step)     # draw
+            dy = -step                                        # draw
         elif key == pygame.K_LEFT:
-            self.spin[0] = max(-1.0, self.spin[0] - step)     # left english
+            dx = -step                                        # left english
         elif key == pygame.K_RIGHT:
-            self.spin[0] = min(1.0, self.spin[0] + step)      # right english
+            dx = step                                         # right english
         elif key in (pygame.K_c, pygame.K_KP5):
             self.spin = [0.0, 0.0]                            # dead centre
+            return
         elif key == pygame.K_n:
-            self.spin = [0.0, SPIN_DEFAULT]
+            self.spin = [0.0, SPIN_DEFAULT]                   # bot's default
+            return
+        else:
+            return
+        sx, sy = self.spin[0] + dx, self.spin[1] + dy
+        m = math.hypot(sx, sy)
+        if m > 1.0:
+            sx, sy = sx / m, sy / m
+        if abs(sx) < 1e-9:
+            sx = 0.0
+        if abs(sy) < 1e-9:
+            sy = 0.0
+        self.spin = [sx, sy]
 
     def spin_label(self):
         eng, fol = self.spin
@@ -361,7 +390,8 @@ class App:
                     elif event.key == pygame.K_ESCAPE:
                         self.phase = "menu"
                     elif self.phase == "play" and not self.simulating:
-                        self.adjust_spin(event.key)
+                        self.adjust_spin(event.key,
+                                         bool(event.mod & pygame.KMOD_SHIFT))
 
             self.update_pull()
 
@@ -425,7 +455,7 @@ class App:
         self.screen.blit(hint, (WIN_W / 2 - hint.get_width() / 2, 460))
         keys = self.small.render(
             "Aim with the mouse · pull back to load power · "
-            "↑↓ follow/draw, ←→ english, C = centre",
+            "↑↓ follow/draw, ←→ english, Shift = fine, C = centre",
             True, (150, 155, 165))
         self.screen.blit(keys, (WIN_W / 2 - keys.get_width() / 2, 484))
 
