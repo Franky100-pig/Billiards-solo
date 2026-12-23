@@ -6,7 +6,9 @@ All physics/rules/AI live in the sibling modules; this file only handles
 input, rendering, and turn flow. No network access anywhere.
 
 Controls:
-  - Ball-in-hand: click inside the allowed area to place the cue ball.
+  - Ball-in-hand: hold the left button on the cue ball and drag it within the
+    allowed area; it stays draggable until the cue is loaded. A plain click
+    also places it.
   - Aiming: just move the mouse. The aim is the ray from the cue ball TO the
     cursor, so the cue line and the shot both point where the pointer is.
   - Power: press the left button to lock that direction, then drag BACK along
@@ -48,10 +50,12 @@ MIN_LAUNCH = 40.0
 MAX_DRAG = 230.0              # px of pull for full power
 
 # Printed features, as the cosine of the half-angle of the cap they occupy.
-# A solid ball prints its number on a white patch this big at each pole; a
-# stripe ball has white poles of the same size and the colour band is what is
-# left between them.
-BAND_COS = 0.62
+# A solid ball prints its number on a small white patch at each pole; a stripe
+# ball has much larger white ends and only a narrow coloured band between them.
+# BAND_COS = 0.42 gives each white end a 65 deg half-angle (58% of the surface
+# is white, with a 50 deg coloured band); the old 0.62 left a 77 deg band and
+# made the white ends read as slivers whenever the pole turned toward the limb.
+BAND_COS = 0.42
 PATCH_COS = 0.88
 NUMERAL_MIN_FACING = 0.30     # drop the numeral before it becomes a sliver
 NUMERAL_FADE = 0.20
@@ -127,6 +131,7 @@ class App:
         self.pull_len = 0.0           # px pulled back along the cue line
         self.simulating = False
         self.await_place = False
+        self.placing_drag = None       # (grab_wx, grab_wy) while dragging the cue ball
         self.pending_bot = False
         self.bot_think_frames = 0
         self.aim_angle = 0.0
@@ -186,6 +191,7 @@ class App:
         self.pull_len = 0.0
         self.pending_bot = False
         self.await_place = self.game.ball_in_hand
+        self.placing_drag = None
         self.spin = [0.0, 0.0]          # a new frame starts from dead centre
 
     # -- input -------------------------------------------------------------
@@ -205,18 +211,36 @@ class App:
         if self.phase == "over":
             return
         # play phase
-        if self.await_place:
+        if self.await_place and self._human_turn() and not self.simulating:
             wx, wy = self.s2w(*pos)
-            if self.game.place_cue(wx, wy):
-                self.await_place = False
-            else:
-                # say why: a click that does nothing is the worst possible answer
-                why = getattr(self.game, "place_refusal", lambda x, y: None)(wx, wy)
-                if why:
-                    self.game.message = why
+            cue = self.game.cue()
+            if cue is not None:
+                cx, cy = self.w2s(cue.x, cue.y)
+                grab = max(12, cue.radius * self.scale + 8)
+                if math.hypot(pos[0] - cx, pos[1] - cy) <= grab:
+                    # keep the grab offset so the ball doesn't jump under the cursor
+                    self.placing_drag = (cue.x - wx, cue.y - wy)
+                    self.game.message = "Drag the cue ball to reposition it."
+                    return
+            # Pressing away from the ball starts loading the cue; placement
+            # locks once the pull has power. A click with no pull still places.
+            self.begin_pull(pos)
             return
         if not self.simulating and self._human_turn():
             self.begin_pull(pos)
+
+    def move_placed_cue(self, pos):
+        """Drag the cue ball during ball-in-hand, as far as the rules allow.
+
+        Legal spots are applied immediately so the player can fine-tune the
+        position as often as they like before loading the cue; illegal spots
+        simply don't move the ball (no refusal spam mid-drag).
+        """
+        if self.placing_drag is None or not self.await_place:
+            return
+        wx, wy = self.s2w(*pos)
+        self.game.place_cue(wx + self.placing_drag[0], wy + self.placing_drag[1])
+        self.aim_at(pos)
 
     def aim_at(self, pos):
         """Aim straight at the cursor: the ray runs from the cue ball TO the
@@ -248,15 +272,36 @@ class App:
         self.power = 0.0
 
     def on_release(self, pos):
+        if self.placing_drag is not None:
+            self.placing_drag = None
+            self.game.message = ("Cue placed — drag to adjust, "
+                                 "or press away and drag back to shoot.")
+            return
         if self.phase != "play" or not self.pulling:
             return
         self.pulling = False
+        from_pos = self.pull_from
         self.pull_from = None
         if self.power < MIN_LAUNCH * 0.5:
+            # A plain click (not an aborted pull) during ball-in-hand still
+            # places the cue ball, but leaves it draggable until the cue loads.
+            if (self.await_place and self._human_turn() and self.game.ball_in_hand
+                    and from_pos is not None
+                    and math.hypot(pos[0] - from_pos[0], pos[1] - from_pos[1]) < 6.0):
+                wx, wy = self.s2w(*pos)
+                if self.game.place_cue(wx, wy):
+                    self.game.message = ("Cue placed — drag to adjust, "
+                                         "or press away and drag back to shoot.")
+                else:
+                    why = getattr(self.game, "place_refusal", lambda x, y: None)(wx, wy)
+                    if why:
+                        self.game.message = why
             return
         cue = self.game.cue()
         if cue is None:
             return
+        self.await_place = False
+        self.placing_drag = None
         self.game.launch(self.aim_angle, self.power, (self.spin[0], self.spin[1]))
         # Every stroke consumes its english. Without this the dial setting
         # leaks into the next shot and the cue ball keeps drawing or following
@@ -381,6 +426,7 @@ class App:
                         self.pull_from = None
                         self.pull_len = 0.0
                         self.power = 0.0
+                        self.placing_drag = None
                 elif event.type == pygame.MOUSEBUTTONUP:
                     if event.button == 1:
                         self.on_release(event.pos)
@@ -393,6 +439,7 @@ class App:
                         self.adjust_spin(event.key,
                                          bool(event.mod & pygame.KMOD_SHIFT))
 
+            self.move_placed_cue(self.mouse)
             self.update_pull()
 
             if self.phase == "play":
@@ -426,7 +473,7 @@ class App:
             self._render_table()
             self._render_balls()
             if self.phase == "play" and self._human_turn() and not self.simulating \
-                    and not self.await_place:
+                    and (not self.await_place or self.pulling):
                 self._render_aim()
             self._render_hud()
             if self.phase == "over":
@@ -893,9 +940,13 @@ class App:
             msg = g.message
         elif self.await_place and self._human_turn():
             if getattr(g, "ball_in_hand_kitchen", False):
-                msg = "Break — place the cue ball behind the head string."
+                what = "drag the cue ball behind the head string"
+            elif self.snooker:
+                what = "drag the cue ball inside the D"
             else:
-                msg = "Ball in hand — click anywhere on the table to place the cue ball."
+                what = "drag the cue ball anywhere"
+            msg = (f"Ball in hand — {what}." if self.placing_drag is not None
+                   else f"Ball in hand — {what}, or click a spot; pull to shoot.")
         elif self.pending_bot:
             msg = "Bot is taking its shot…"
         elif self.simulating:
@@ -904,9 +955,9 @@ class App:
             who = "Your turn" if self._human_turn() else "Bot's turn"
             msg = f"{who} — {g.message}"
         mt = self.small.render(msg, True, (200, 205, 215))
-        # snooker's scoreboard owns the top of the screen, so its message sits
-        # just under the cards instead of on the rail
-        self.screen.blit(mt, (20, 61 if self.snooker else HUD_TOP + 8))
+        # snooker's scoreboard owns y=8..60; 61 puts the message just under it
+        # and in 8-ball keeps it above the table rail (which starts at HUD_TOP)
+        self.screen.blit(mt, (20, 61))
         self._render_spin_widget()
 
     def _render_spin_widget(self):
