@@ -45,6 +45,8 @@ canvas#game {
 }
 
 canvas#game.aiming { cursor: crosshair; }
+canvas#game.placing { cursor: grab; }
+canvas#game.placing-drag { cursor: grabbing; }
 
 .offline-note {
   margin: 14px 6px 0;

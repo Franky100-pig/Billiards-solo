@@ -6,7 +6,9 @@
  * input, rendering, and turn flow. No network access anywhere.
  *
  * Controls:
- *   - Ball-in-hand: click/tap inside the allowed area to place the cue ball.
+ *   - Ball-in-hand: hold the left button on the cue ball and drag it within the
+ *     allowed area; it stays draggable until the cue is loaded. A plain click
+ *     also places it.
  *   - Aiming: move the cursor. The aim is the ray from the cue ball TO the
  *     cursor, so the cue line and the shot both point at the mouse.
  *   - Power: press anywhere to lock that direction, then drag BACK along the
@@ -41,7 +43,11 @@ const SINK_TIME = 0.42;
 // white cap covers everything poleward of BAND_COS; a solid ball carries a
 // small white number patch, i.e. a cap of PATCH_COS. Both are real caps, not
 // screen-space ellipses, so they wrap over the horizon as the ball turns.
-const BAND_COS = 0.62;
+// BAND_COS = 0.42 gives each white end a 65 deg half-angle: 58% of the surface
+// is white, leaving a 50 deg coloured band. At the old 0.62 the band was 77 deg
+// wide and the white ends read as thin slivers whenever the pole was near the
+// limb, so the stripes were hard to tell from solids at a glance.
+const BAND_COS = 0.42;
 const PATCH_COS = 0.88;
 
 // How far a numeral may be tipped before it is dropped, and how hard its
@@ -134,6 +140,7 @@ class App {
     this.pull_len = 0.0;          // px pulled back along the cue line
     this.simulating = false;
     this.await_place = false;
+    this.placing_drag = null;     // [grab_wx, grab_wy] while dragging the cue ball
     this.pending_bot = false;
     this.bot_think_frames = 0;
     this.bot_aim = null;        // [angle, power] the bot has settled on
@@ -209,6 +216,7 @@ class App {
     this.strike_from = null;
     this.spin = SPIN_CENTER.slice();
     this.spin_drag = false;
+    this.placing_drag = null;
     this.fx = [];
     this.pocket_flash = [];
     for (const b of this.game.world.balls) b._sink = null;
@@ -224,6 +232,7 @@ class App {
         this.pull_from = null;
         this.pull_len = 0.0;
         this.power = 0.0;
+        this.placing_drag = null;
         return;
       }
       if (e.button !== undefined && e.button !== 0) return;
@@ -239,10 +248,16 @@ class App {
       this.mouse_seen = true;
       this.pointer_touch = (e.pointerType === "touch");
       if (this.spin_drag) { this._setSpinFrom(this.mouse); return; }
+      if (this.placing_drag) { this._movePlacedCue(this.mouse); return; }
       this._aimAt(this.mouse);
     });
     window.addEventListener("pointerup", (e) => {
       if (this.spin_drag) { this.spin_drag = false; return; }
+      if (this.placing_drag) {
+        this.placing_drag = null;
+        this.game.message = "Cue placed — drag to adjust, or press away and drag back to shoot.";
+        return;
+      }
       this.onRelease(getPos(this.canvas, e));
     });
     this.canvas.addEventListener("dblclick", (e) => {
@@ -259,6 +274,7 @@ class App {
         this.pending_bot = false;
         this.bot_search = null;
         this.spin_drag = false;
+        this.placing_drag = null;
         return;
       }
       if (e.key === "s" || e.key === "S") {
@@ -346,19 +362,38 @@ class App {
       this._setSpinFrom(pos);
       return;
     }
-    if (this.await_place) {
+    if (this.await_place && this._humanTurn() && !this.simulating) {
       const [wx, wy] = this.s2w(pos[0], pos[1]);
-      if (this.game.place_cue(wx, wy)) {
-        this.await_place = false;
-        this.game.message = "Cue placed — aim and shoot.";
-      } else {
-        // Say why: "it did nothing" is the worst possible answer to a click.
-        const why = this.game.place_refusal ? this.game.place_refusal(wx, wy) : null;
-        if (why) this.game.message = why;
+      const cue = this.game.cue();
+      if (cue) {
+        const [cx, cy] = this.w2s(cue.x, cue.y);
+        const grab = Math.max(12, cue.radius * this.scale + 8);
+        if (Math.hypot(pos[0] - cx, pos[1] - cy) <= grab) {
+          // Keep the grab offset so the ball doesn't jump under the pointer.
+          this.placing_drag = [cue.x - wx, cue.y - wy];
+          this.game.message = "Drag the cue ball to reposition it.";
+          return;
+        }
       }
+      // Pressing away from the ball starts loading the cue; placement locks
+      // once the pull has power. A click with no pull still places the ball.
+      this._beginPull(pos);
       return;
     }
     if (!this.simulating && this._humanTurn()) this._beginPull(pos);
+  }
+
+  /**
+   * Drag the cue ball during ball-in-hand. Every legal spot is applied at once,
+   * so the player can nudge it as often as they like before loading the cue.
+   * Illegal spots (rail, another ball, beyond the head string or outside the
+   * D) simply don't move the ball — no refusal spam mid-drag.
+   */
+  _movePlacedCue(pos) {
+    if (!this.placing_drag || !this.await_place) return;
+    const [wx, wy] = this.s2w(pos[0], pos[1]);
+    this.game.place_cue(wx + this.placing_drag[0], wy + this.placing_drag[1]);
+    this._aimAt(pos);
   }
 
   /**
@@ -400,7 +435,24 @@ class App {
   onRelease(pos) {
     if (this.phase !== "play" || !this.pulling) return;
     this.pulling = false;
-    if (this.power < MIN_LAUNCH * 0.6) { this.power = 0.0; this.pull_from = null; return; }
+    if (this.power < MIN_LAUNCH * 0.6) {
+      const from = this.pull_from;
+      this.power = 0.0;
+      this.pull_from = null;
+      // A plain click (not an aborted pull) during ball-in-hand still places
+      // the cue ball, but leaves it draggable until the player loads the cue.
+      if (this.await_place && this._humanTurn() && this.game.ball_in_hand && from &&
+          Math.hypot(pos[0] - from[0], pos[1] - from[1]) < 6.0) {
+        const [wx, wy] = this.s2w(pos[0], pos[1]);
+        if (this.game.place_cue(wx, wy)) {
+          this.game.message = "Cue placed — drag to adjust, or press away and drag back to shoot.";
+        } else {
+          const why = this.game.place_refusal ? this.game.place_refusal(wx, wy) : null;
+          if (why) this.game.message = why;
+        }
+      }
+      return;
+    }
     this.pull_from = null;
     if (this.game.cue() === null) return;
     this._strike(this.aim_angle, this.power, this.spin);
@@ -426,6 +478,7 @@ class App {
     this.bot_aim = null;
     this.bot_search = null;
     this.await_place = false;
+    this.placing_drag = null;
   }
 
   _humanTurn() { return this.game.current === 0; }
@@ -593,7 +646,10 @@ class App {
       ctx.fillRect(0, 0, WIN_W, WIN_H);
       this._renderTable();
       this._renderBalls();
-      if (this.phase === "play" && this._humanTurn() && !this.simulating && !this.await_place) {
+      // During ball-in-hand the cue line appears as soon as the player starts
+      // loading the cue (that press is what locks the ball's position).
+      if (this.phase === "play" && this._humanTurn() && !this.simulating &&
+          (!this.await_place || this.pulling)) {
         this._renderAim();
       } else if (this.simulating && this.strike_t > 0 && this.strike_from) {
         this._renderStrike();
@@ -614,8 +670,17 @@ class App {
     if (this.phase === "play" && this.pulling && this.power > 0) this._renderPowerBar();
 
     const aiming = this.phase === "play" && this._humanTurn() &&
-      !this.simulating && !this.await_place;
+      !this.simulating && (!this.await_place || this.pulling);
     this.canvas.classList.toggle("aiming", aiming);
+    const onCue = this.await_place && this._humanTurn() && !this.simulating &&
+      this.game.cue() && this.mouse_seen &&
+      (() => {
+        const [cx, cy] = this.w2s(this.game.cue().x, this.game.cue().y);
+        return Math.hypot(this.mouse[0] - cx, this.mouse[1] - cy)
+          <= Math.max(12, this.game.cue().radius * this.scale + 8);
+      })();
+    this.canvas.classList.toggle("placing", !!onCue);
+    this.canvas.classList.toggle("placing-drag", !!this.placing_drag);
   }
 
   _roundRect(x, y, w, h, r) {
@@ -1704,11 +1769,12 @@ class App {
     let msg;
     if (this.phase === "over") msg = g.message;
     else if (this.await_place && this._humanTurn()) {
-      msg = this._inKitchenPlacement()
-        ? "Break — place the cue ball behind the head string (the shaded quarter)."
-        : this.snooker
-          ? "Ball in hand — place the cue ball inside the D."
-          : "Ball in hand — click anywhere on the table to place the cue ball.";
+      const where = this._inKitchenPlacement()
+        ? "behind the head string"
+        : this.snooker ? "inside the D" : "anywhere";
+      msg = this.placing_drag
+        ? `Ball in hand — drag the cue ball ${where}.`
+        : `Ball in hand — drag the cue ball ${where}, or click a spot; pull to shoot.`;
     } else if (this.pending_bot) {
       msg = this.bot_aim
         ? `Bot is lining up — ${Math.round(this.bot_aim[1] / MAX_LAUNCH * 100)}% power…`
