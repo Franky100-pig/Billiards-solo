@@ -57,12 +57,17 @@ half turn from showing one, and it keeps whatever orientation it stopped in rath
 What that costs is honest: when the patch has tipped past the horizon you see colour instead of a number
 (about a fifth of resting object balls), and a numeral foreshortened past the point of legibility is
 dropped rather than drawn as a smudge that misreads as a different digit. Colour and stripe identify every
-ball in 8-ball on their own, so nothing is ambiguous.
+ball in 8-ball on their own, so nothing is ambiguous. Striped balls carry much larger white ends than
+their coloured belt (`BAND_COS = 0.42` — 58% of the surface is white, up from 38%), so the white caps
+still read clearly when the pole turns toward the edge of the ball.
 
 ### Controls
-- **Ball-in-hand** — click/tap a clear spot to place the cue ball. After a foul that is anywhere on the
+- **Ball-in-hand** — **hold the left button on the cue ball and drag it** to position it; you can adjust it
+  as many times as you like before shooting. Releasing the drag leaves it draggable, and the position is
+  only locked when you press away from the ball and drag back to load the cue. A plain click on a clear
+  spot still places the ball there, and a refused spot says why. After a foul that is anywhere on the
   table; **on the break it must be behind the head string**, so the legal quarter of the table is shaded
-  until the ball is down. A refused spot says why.
+  while you place it. In snooker, the drag is confined to the D.
 - **Aim** — just move the cursor. The aim is the ray **from the cue ball to the pointer**, so the line,
   the ghost ball and the cue all point where you are looking. (Clicking is not what aims.)
 - **Power** — press anywhere to **lock** that direction, then drag **back** along the cue and release. The
@@ -123,8 +128,8 @@ pip install -r requirements.txt
 python src/main.py
 ```
 
-Same menu, controls and rules as the web build — including the shaded kitchen while you place the cue ball
-for the break:
+Same menu, controls and rules as the web build — including dragging the cue ball around inside the shaded
+kitchen while you place it for the break:
 
 ![desktop break placement](docs/screenshots/break_line_desktop.png)
 
