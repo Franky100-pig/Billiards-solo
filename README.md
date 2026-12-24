@@ -74,10 +74,12 @@ still read clearly when the pole turns toward the edge of the ball.
   shot only ever uses the backward component of the drag, so loading power cannot change where you are
   pointing; a sideways or forward drag loads nothing. **Right-click** puts a loaded cue back down.
 - **English (加塞)** — click/drag inside the spin dial on the right, or walk the tip with **↑ ↓ ← →**
-  (up = follow, down = draw, left/right = side spin; **Shift** = a fine 0.05 step). The tip cannot leave
-  the ball: overshooting slides it along the rim. **S** or a double-click re-centres, and **every stroke
-  resets the tip to dead centre on its own** — english is consumed by the shot it was dialled in for and
-  can never leak into the next one. The cue itself is drawn off-centre, matching the strike point.
+  (up = follow, down = draw, left/right = side spin). One tap is a small **0.05 R** step; hold the key to
+  keep walking, and **Shift** makes it a **0.01 R** nudge. The dial prints the exact `E`/`F` reading so a
+  one-pixel movement is still visible. The tip cannot leave the ball: overshooting slides it along the rim.
+  **S** or a double-click re-centres, and **every stroke resets the tip to dead centre on its own** —
+  english is consumed by the shot it was dialled in for and can never leak into the next one. The cue
+  itself is drawn off-centre, matching the strike point.
 - **R / Esc** — back to the menu.
 
 This is how bloob's own input works: its `power(start, end, angle)` helper throws the pull away unless it is
@@ -295,10 +297,10 @@ The JavaScript port surfaced three genuine bugs that also affected the Python bu
   cases: pointing right aims right (not left), pointing up aims up, jitter sitting on the ball is ignored,
   pressing does not move the aim, the aim is identical before and after a full pull, and sideways/forward
   drags load exactly zero power.
-- **Keyboard english (same suite)** — ↑ adds exactly one follow step and no side spin, ↓ undoes it to the
-  bit, shift is a five-times finer step, twenty presses of ↑ park the tip at 12 o'clock and never off the
-  ball, coming off the rim stays on the rim, arrows are prevented from scrolling the page and are inert
-  while the balls roll, S re-centres, and **a stroke leaves the dial at dead centre**. End-to-end: the same
+- **Keyboard english (same suite)** — ↑ adds exactly one 0.05 step and no side spin, ↓ undoes it to the
+  bit, shift is a five-times finer 0.01 step, twenty presses of ↑ park the tip at 12 o'clock and never off
+  the ball, coming off the rim stays inside the ball, arrows are prevented from scrolling the page and are
+  inert while the balls roll, S re-centres, and **a stroke leaves the dial at dead centre**. End-to-end: the same
   shot fired from the centre and after five ↓ differ *only* in spin — the centre ball leaves with no rolling
   spin at all, the down-arrow ball leaves with a real backspin, and both settle without anything leaving the
   table.
@@ -399,14 +401,17 @@ bot 除 ghost-ball 进球搜索外，新增**走位评估**（打完球后母球
 过轻犯规都没有**，12 次开球有 11 次干净（8–10 颗球碰库）。
 
 **加塞**：右侧旋钮点一下就把击球点挪过去，拖到下面是**低杆**、上面是**高杆**、左右是**侧塞**；也可以
-直接用 **↑ ↓ ← →** 一格一格走（每格 0.2 个球半径，按住 **Shift** 变成 0.05 的细调）。击球点不会走出球
-体——越界会被投影回圆周上，所以一直按住 ↑ 会稳稳停在 12 点方向，而不是乱跳。双击旋钮或按 **S** 回中；
+直接用 **↑ ↓ ← →** 一格一格走（每格 **0.05** 个球半径，按住 **Shift** 变成 **0.01** 的超细调；按住方向键
+会连续走，不用一下一下点）。一格只让旋钮里的黑点挪约 1 像素，所以旋钮下方会印出 `E`/`F` 的精确读数，
+桌面版则在小球左侧显示 `follow +0.05` 之类的文字——不然细调看起来像没反应。击球点不会走出球体——越界
+会被投影回圆周上，所以一直按住 ↑ 会稳稳停在 12 点方向，而不是乱跳。双击旋钮或按 **S** 回中；
 **每打完一杆都会自动回到正中心**，这杆调的塞不会被带到下一杆去。球杆画出来时也会偏离球心，和击球点
-一致。击球点偏移 `h` 直接决定角速度 `w = 2.5·h·v/r`：正中心是定杆，往下四格就是真低杆。
+一致。击球点偏移 `h` 直接决定角速度 `w = 2.5·h·v/r`：正中心是定杆，往下十格（-0.5）就是真低杆。
 
 桌面版此前漏了"每杆归零"这一步（旋钮值会悄悄带到下一杆），而且物理钟还是 2.67 倍速、满力 2000
 （网页是 1350）——这三件事叠在一起就是"力量离谱、旋转路线诡异"的全部来源。现在两端用同一组
-时间步（`4 × 1/240`）、力度范围（40–1350）和旋转换挡规则（0.2 / Shift 0.05，单位圆投影）。
+时间步（`4 × 1/240`）、力度范围（40–1350）和旋转换挡规则（0.05 / Shift 0.01，单位圆投影）。桌面版还开了
+`pygame.key.set_repeat(400, 60)`，对应网页里浏览器自带的按键连发，细步长才不会变成"点二十下才到边"。
 
 **滚动**：球不是贴图在平移，而是带着真实朝向在转——母球/目标球都维护一个单位四元数，每一步由
 `(wx, wy, wz)` 积分，号码和条带是"印在球面上"再投影出来的。所以号码会沿着球面翻过去、在边缘被压扁、

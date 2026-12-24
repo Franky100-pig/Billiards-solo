@@ -63,9 +63,12 @@ const NUMERAL_MIN_SQUASH = 0.60;
 // Dead centre is a stun; the dial returns here after every stroke.
 const SPIN_CENTER = [0.0, 0.0];
 // One arrow-key press moves the tip this far (fraction of the ball radius).
-// Hold shift for a fine nudge, which is what you want near the centre.
-const SPIN_STEP = 0.2;
-const SPIN_STEP_FINE = 0.05;
+// A quarter of the old 0.2 step: a single tap used to jump a fifth of the
+// ball, which made small amounts of english impossible to dial in. Holding a
+// key auto-repeats, so the tip still walks to the rim quickly; Shift is a
+// further five times finer for hair-splitting near the centre.
+const SPIN_STEP = 0.05;
+const SPIN_STEP_FINE = 0.01;
 
 // 8-ball colours (number -> rgb); 9-15 reuse 1-7 as stripes
 const EIGHT_COLORS = {
@@ -283,8 +286,9 @@ class App {
         return;
       }
       // Arrow keys walk the tip around the cue ball: up/down = follow/draw,
-      // left/right = side spin. Holding a key auto-repeats, so the tip keeps
-      // travelling; shift gives a fine step for small adjustments.
+      // left/right = side spin. One tap is a small 0.05 step; holding a key
+      // auto-repeats so the tip still travels, and Shift gives an even finer
+      // 0.01 nudge for small adjustments.
       const arrows = {
         ArrowUp: [0, 1], ArrowDown: [0, -1],
         ArrowLeft: [-1, 0], ArrowRight: [1, 0],
@@ -1706,6 +1710,17 @@ class App {
     ctx.restore();
 
     this._text("spin", cx - R - 9, cy + 4, 10.5, "#8b929e", "right", 600);
+
+    // A fine step moves the dot about one pixel, so print the numbers too:
+    // otherwise tapping an arrow looks like nothing happened. E = english
+    // (left/right), F = follow (up) or draw (down), in ball radii.
+    if (live) {
+      const [eng, fol] = this.spin;
+      const num = (v) => (v >= 0 ? "+" : "") + v.toFixed(2);
+      const reading = (Math.abs(eng) < 0.005 && Math.abs(fol) < 0.005)
+        ? "centre" : `E ${num(eng)}  F ${num(fol)}`;
+      this._text(reading, cx, cy + R + 13, 9.5, "#8b929e", "center", 500);
+    }
   }
 
   /**
@@ -1789,7 +1804,7 @@ class App {
 
     if (this.phase === "play" && this._humanTurn() && !this.await_place && !this.simulating) {
       this._text("aim with the mouse  ·  press, then drag back to load  ·  "
-        + "english: arrow keys or drag the dial, S centres",
+        + "english: arrow keys (hold, Shift finer) or drag the dial, S centres",
         20, WIN_H - 16, 12, "#8b929e", "left", 400);
     }
     this._text("R / Esc: menu", WIN_W - 18, WIN_H - 16, 12, "#8b929e", "right", 400);

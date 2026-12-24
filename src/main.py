@@ -15,7 +15,8 @@ Controls:
     the cue line and release. Only the backward component counts, so loading
     power can never change the aim.
   - Spin: ↑/↓ move the tip up (follow) or down (draw), ←/→ add english, C puts
-    it back to dead centre. The cue-ball face in the corner shows the offset.
+    it back to dead centre. Each tap is 0.05 R; hold to keep walking, Shift for
+    a 0.01 R nudge. The cue-ball face in the corner shows the offset.
   - R: return to the menu (restart) after a frame ends.
 """
 
@@ -318,12 +319,14 @@ class App:
         """Move the tip offset on the cue-ball face.
 
         Only the human can do this: the bot's stroke is chosen by its search,
-        and the web build's bot lets the shot default handle spin too. One step
-        is 0.2 R (Shift = 0.05 R), and the tip is projected back onto the unit
-        disc rather than clamped per axis — otherwise holding two arrows parks
-        it at a corner that is outside the ball entirely.
+        and the web build's bot lets the shot default handle spin too. One tap
+        is 0.05 R (Shift = 0.01 R) — a quarter of the old step, so a single
+        press no longer jumps a fifth of the ball. Key repeat (see run()) keeps
+        a held arrow moving at a civilised pace. The tip is projected back onto
+        the unit disc rather than clamped per axis — otherwise holding two
+        arrows parks it at a corner that is outside the ball entirely.
         """
-        step = 0.05 if fine else 0.2
+        step = 0.01 if fine else 0.05
         dx = dy = 0.0
         if key == pygame.K_UP:
             dy = step                                         # follow
@@ -353,9 +356,13 @@ class App:
 
     def spin_label(self):
         eng, fol = self.spin
-        if abs(eng) < 0.06 and abs(fol) < 0.06:
+        # The threshold used to be 0.06, i.e. wider than the whole 0.05 step:
+        # the first tap moved the tip but the label still said "centre", and
+        # the dot itself only travels ~0.4 px. With fine steps the number is
+        # the feedback, so show it from the smallest (0.01) nudge onward.
+        if abs(eng) < 0.005 and abs(fol) < 0.005:
             return "centre"
-        if abs(eng) < 0.06:
+        if abs(eng) < 0.005:
             return f"follow {fol:+.2f}" if fol > 0 else f"draw {fol:+.2f}"
         side = "right" if eng > 0 else "left"
         return f"{side} {abs(eng):.2f}, {fol:+.2f}"
@@ -409,6 +416,11 @@ class App:
 
     # -- main loop ---------------------------------------------------------
     def run(self):
+        # With the arrow step down to 0.05, a tap is a nudge and a held key
+        # has to do the walking. pygame has no key repeat by default, so without
+        # this the player would need twenty distinct presses to reach the rim.
+        # The web build gets the same behaviour from the browser's own repeat.
+        pygame.key.set_repeat(400, 60)
         running = True
         while running:
             for event in pygame.event.get():
@@ -502,7 +514,7 @@ class App:
         self.screen.blit(hint, (WIN_W / 2 - hint.get_width() / 2, 460))
         keys = self.small.render(
             "Aim with the mouse · pull back to load power · "
-            "↑↓ follow/draw, ←→ english, Shift = fine, C = centre",
+            "↑↓ follow/draw, ←→ english, hold to repeat, Shift = finer, C = centre",
             True, (150, 155, 165))
         self.screen.blit(keys, (WIN_W / 2 - keys.get_width() / 2, 484))
 
