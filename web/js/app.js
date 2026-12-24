@@ -7,8 +7,8 @@
  *
  * Controls:
  *   - Ball-in-hand: hold the left button on the cue ball and drag it within the
- *     allowed area; it stays draggable until the cue is loaded. A plain click
- *     also places it.
+ *     allowed area; it stays draggable until the cue is loaded. Tapping
+ *     elsewhere does not place it — the cue only moves by being dragged.
  *   - Aiming: move the cursor. The aim is the ray from the cue ball TO the
  *     cursor, so the cue line and the shot both point at the mouse.
  *   - Power: press anywhere to lock that direction, then drag BACK along the
@@ -31,8 +31,11 @@ const RAIL = 26;
 const ANIM_H = 1.0 / 240.0;
 const SUBSTEPS_PER_FRAME = 4;
 // Stroke speeds match the physics: a ball launched at v coasts v / DAMPING
-// (~0.45) table units, so 1350 crosses the table four times and 40 is a tap.
-const MAX_LAUNCH = 1350.0;
+// (~0.52) table units, so 1550 crosses the table five times and 40 is a tap.
+// 1550 pairs with DAMPING 0.52: measured on an empty table the old 1350 / 0.45
+// coasted 3428 units and stopped in 13.1 s; 1550 / 0.52 coasts 3592 units and
+// stops in 11.8 s, so a full pull leaves 15% faster but still reaches as far.
+const MAX_LAUNCH = 1550.0;
 const MIN_LAUNCH = 40.0;
 const MAX_DRAG = 205.0;
 // Pocket drop animation (presentation only; the ball is already pocketed).
@@ -380,7 +383,8 @@ class App {
         }
       }
       // Pressing away from the ball starts loading the cue; placement locks
-      // once the pull has power. A click with no pull still places the ball.
+      // once the pull has power. A click with no pull does nothing: the cue
+      // only moves when it is dragged, never by tapping elsewhere.
       this._beginPull(pos);
       return;
     }
@@ -440,21 +444,12 @@ class App {
     if (this.phase !== "play" || !this.pulling) return;
     this.pulling = false;
     if (this.power < MIN_LAUNCH * 0.6) {
-      const from = this.pull_from;
+      // Too short to be a shot: drop the pull and leave the cue where it is.
+      // A plain click never places the ball — during ball-in-hand it only
+      // moves by holding the left button on it and dragging, so a stray tap
+      // can't teleport the cue across the table (or be refused as illegal).
       this.power = 0.0;
       this.pull_from = null;
-      // A plain click (not an aborted pull) during ball-in-hand still places
-      // the cue ball, but leaves it draggable until the player loads the cue.
-      if (this.await_place && this._humanTurn() && this.game.ball_in_hand && from &&
-          Math.hypot(pos[0] - from[0], pos[1] - from[1]) < 6.0) {
-        const [wx, wy] = this.s2w(pos[0], pos[1]);
-        if (this.game.place_cue(wx, wy)) {
-          this.game.message = "Cue placed — drag to adjust, or press away and drag back to shoot.";
-        } else {
-          const why = this.game.place_refusal ? this.game.place_refusal(wx, wy) : null;
-          if (why) this.game.message = why;
-        }
-      }
       return;
     }
     this.pull_from = null;
@@ -1789,7 +1784,7 @@ class App {
         : this.snooker ? "inside the D" : "anywhere";
       msg = this.placing_drag
         ? `Ball in hand — drag the cue ball ${where}.`
-        : `Ball in hand — drag the cue ball ${where}, or click a spot; pull to shoot.`;
+        : `Ball in hand — hold the cue ball and drag it ${where}; pull to shoot.`;
     } else if (this.pending_bot) {
       msg = this.bot_aim
         ? `Bot is lining up — ${Math.round(this.bot_aim[1] / MAX_LAUNCH * 100)}% power…`

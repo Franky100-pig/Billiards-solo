@@ -29,13 +29,14 @@ No install, no local server, no network:
 |---|---|
 | ![8-ball](docs/screenshots/8ball.png) | ![snooker](docs/screenshots/snooker.png) |
 
-Four presses of **↓** put the tip on the bottom of the dial — the dot sits at 6 o'clock and the stroke is a
-draw. This is the same dial the stroke animation and the physics read, not a separate indicator:
+Twenty taps of **↓** (or holding it) put the tip on the bottom of the dial — the dot sits at 6 o'clock and
+the stroke is a draw. This is the same dial the stroke animation and the physics read, not a separate
+indicator:
 
 ![draw, dialled with the down arrow](docs/screenshots/english.png)
 
 The break has to come from behind the head string, so while you are picking a spot the legal quarter is
-shaded and a click outside it is refused with an explanation:
+shaded and a drag outside it is refused with an explanation:
 
 ![break placement behind the head string](docs/screenshots/break_line.png)
 
@@ -64,10 +65,11 @@ still read clearly when the pole turns toward the edge of the ball.
 ### Controls
 - **Ball-in-hand** — **hold the left button on the cue ball and drag it** to position it; you can adjust it
   as many times as you like before shooting. Releasing the drag leaves it draggable, and the position is
-  only locked when you press away from the ball and drag back to load the cue. A plain click on a clear
-  spot still places the ball there, and a refused spot says why. After a foul that is anywhere on the
-  table; **on the break it must be behind the head string**, so the legal quarter of the table is shaded
-  while you place it. In snooker, the drag is confined to the D.
+  only locked when you press away from the ball and drag back to load the cue. The cue ball **only moves
+  by being dragged**: a plain click — on the ball or anywhere else — never places it, and a drag that
+  would land somewhere illegal simply stays put. After a foul that is anywhere on the table; **on the
+  break it must be behind the head string**, so the legal quarter of the table is shaded while you place
+  it. In snooker, the drag is confined to the D.
 - **Aim** — just move the cursor. The aim is the ray **from the cue ball to the pointer**, so the line,
   the ghost ball and the cue all point where you are looking. (Clicking is not what aims.)
 - **Power** — press anywhere to **lock** that direction, then drag **back** along the cue and release. The
@@ -184,8 +186,8 @@ power = k · (d_cue→ghost + d_object→pocket / cos(cut)) + 40
 
 Thin cuts need proportionally more cue speed because only the normal component transfers. The result is short
 positional strokes for short pots and a full stroke only when the table demands one — a full 8-ball frame now
-strokes between roughly 130 and 1000 units instead of pinning 1350, and the break is the one shot that is
-deliberately fired hard (`BREAK_8BALL = 950`, `BREAK_SNOOKER = 520`).
+strokes between roughly 150 and 1150 units instead of pinning 1550, and the break is the one shot that is
+deliberately fired hard (`BREAK_8BALL = 1100`, `BREAK_SNOOKER = 600`; scaled with the cloth friction).
 
 Difficulty tiers change aim noise, search depth and power jitter. The physics is framework-agnostic, so the
 whole bot runs headless (that is how it is verified).
@@ -211,10 +213,11 @@ balls in the real snooker colours (ivory cue ball).
 - Deterministic top-down 2D physics: circle-circle impulses, circle-segment cushion reflection, and
   **segment-based pocket capture** (so fast balls can't tunnel past a pocket). Fixed 1/240 s step, 2 contact
   passes per step, `I = ⅖ m r²`, restitution `0.93` ball-ball and `0.72` ball-cushion, speed damping
-  `v *= 0.55 per second` (`DAMPING = 0.45`, the same figure bloob uses — see `docs/REA_findings.md`).
+  `v *= exp(−0.52 t)` (`DAMPING = 0.52`, up from bloob's 0.45; `MAX_LAUNCH` went 1350 → 1550 at the same
+  time so a full pull still coasts about as far — see `docs/REA_findings.md` §12.8).
 - Standard 8-ball: open table, group assignment, the meaningful foul set, premature-8 = loss, legal-8 = win.
 - **The break is played from the kitchen.** The cue ball goes behind the head string (the quarter nearest the
-  head rail); the quarter is shaded while you choose a spot, and a click past the line is refused with the
+  head rail); the quarter is shaded while you choose a spot, and a **drag** past the line is refused with the
   reason spelled out instead of silently doing nothing. Ball-in-hand after a foul is anywhere on the table.
 - **A stroke too soft to reach a cushion is a foul.** After contact either a ball must drop or something must
   reach a rail; if neither happens the shot was not legal and the table passes over with ball in hand. This is
@@ -264,7 +267,8 @@ it with the actual mechanics of a sphere on cloth:
 > shot aimed at a pocket would miss. Capture radius is relaxed to **1.5× ball radius**. The damping model is
 > not a guess any more: the real engine chunk (`PoolScene-*.js`) turned out to be statically reachable, and
 > its `applyDamping` is Matter's `v *= (1 − d)^dt` at 240 Hz — which is exactly the per-second
-> `v *= exp(−0.45·t)` used here. Both decisions are documented in `physics.py` / `docs/REA_findings.md` §9.
+> `v *= exp(−d·t)` used here (d = 0.45 at the time, 0.52 now — see §12.8). Both decisions are documented
+> in `physics.py` / `docs/REA_findings.md` §9.
 
 ## Fixed while porting to the web
 
@@ -285,7 +289,8 @@ The JavaScript port surfaced three genuine bugs that also affected the Python bu
   envelope and average well below the cap; snooker reds decrement consistently; colours pot in ascending
   order. Plus the new mechanics: a back-spin stroke **draws back**, a top-spin stroke **follows through**, a
   stun stops dead, side spin **throws** the object ball off line and **bends** the cushion rebound, and a
-  coasting ball's speed follows `v₀·e^(−0.45 t)` to within a few per cent. The cushion has its own three
+  coasting ball's speed decays exponentially (fitted `k ≈ 0.37/s` at the current `DAMPING = 0.52`; a full
+  pull coasts 3592 units in 11.8 s). The cushion has its own three
   cases, because a head-on bank cannot tell a correct rail from one that pushes the ball along itself: a
   45-degree bank returns within 8 degrees of 45, the rail **never returns more speed than the passive
   mirror allows**, and side spin bends the bank in opposite directions by more than 4 degrees.
@@ -301,9 +306,9 @@ The JavaScript port surfaced three genuine bugs that also affected the Python bu
   bit, shift is a five-times finer 0.01 step, twenty presses of ↑ park the tip at 12 o'clock and never off
   the ball, coming off the rim stays inside the ball, arrows are prevented from scrolling the page and are
   inert while the balls roll, S re-centres, and **a stroke leaves the dial at dead centre**. End-to-end: the same
-  shot fired from the centre and after five ↓ differ *only* in spin — the centre ball leaves with no rolling
-  spin at all, the down-arrow ball leaves with a real backspin, and both settle without anything leaving the
-  table.
+  shot fired from the centre and after dialling draw with ↓ differ *only* in spin — the centre ball leaves
+  with no rolling spin at all, the draw ball leaves with a real backspin, and both settle without anything
+  leaving the table.
 - **Rules (in the 46 above)** — a spot past the head string is refused on the break and the same click
   inside the kitchen is accepted, with the centre allowed to sit exactly on the line and one unit past it
   not; ball-in-hand is unrestricted once the break is over; an overlapping ball is refused with a reason. On
@@ -369,9 +374,17 @@ bot 除 ghost-ball 进球搜索外，新增**走位评估**（打完球后母球
 球杆是完整的（紫檀后把、线缠、接牙、枫木前节、白铜先角、巧克杆头），拉杆时后撤、出杆时抽送；
 瞄准辅助给出母球路径、假想球、目标球预测线（遇到球或库边就截断，正对袋口时袋口脉冲）和母球分离线。
 
-**力度**：bot 不再"每杆最大力"。指数摩擦下球滑行距离恰为 `v₀/k`，于是所需速度可由几何直接算出
+**力度**：bot 不再"每杆最大力"。指数摩擦下球滑行距离约 `v₀/k`，于是所需速度可由几何直接算出
 `power = k·(母球到假想球距离 + 目标球到袋距离 / cos(切角))`，薄球按法向分量补偿。实测一整局 8 球
-力度落在 ~130–1000（上限 1350），只有开球是刻意发力。
+力度落在 ~150–1150（上限 1550），只有开球是刻意发力（8 球 1100、斯诺克 600，随摩擦同比例放大）。
+
+**默认参数**：台面摩擦 `DAMPING` 0.45 → 0.52（+15.6%），满力 `MAX_LAUNCH` 1350 → 1550（+14.8%）。两者同比
+放大，实测满力纯滚动滑行 3428 → 3592（+5%）、停球时间 13.1 s → 11.8 s、1 秒后球速 978 → 1069 u/s：
+球出得更快、停得更脆，满力总行程基本不变。`MIN_LAUNCH` 仍 40，`MAX_DRAG` 与曲线不变。
+
+**自由球**：犯规后的自由球只能**左键按住母球拖动**摆位（可反复拖），松手不落位，直到在球外拉杆发射才锁定；
+单点（点在球上或别处）不会移动球，拖到非法位置时球只是原地不动。摆好后从球外按下再回拉才是拉杆，
+横向或废弃的拉杆不会改动球的位置。
 
 **瞄准与发力分开**（和 bloob 一样）：鼠标移动就决定方向——瞄准线是**母球到鼠标的射线**，球杆、假想球、
 预测线全都指向你看着的地方；按下只是**锁定**这个方向，之后往回拖才拉杆蓄力。蓄力只取"沿球杆往回"的那
@@ -410,7 +423,7 @@ bot 除 ghost-ball 进球搜索外，新增**走位评估**（打完球后母球
 
 桌面版此前漏了"每杆归零"这一步（旋钮值会悄悄带到下一杆），而且物理钟还是 2.67 倍速、满力 2000
 （网页是 1350）——这三件事叠在一起就是"力量离谱、旋转路线诡异"的全部来源。现在两端用同一组
-时间步（`4 × 1/240`）、力度范围（40–1350）和旋转换挡规则（0.05 / Shift 0.01，单位圆投影）。桌面版还开了
+时间步（`4 × 1/240`）、力度范围（40–1550）和旋转换挡规则（0.05 / Shift 0.01，单位圆投影）。桌面版还开了
 `pygame.key.set_repeat(400, 60)`，对应网页里浏览器自带的按键连发，细步长才不会变成"点二十下才到边"。
 
 **滚动**：球不是贴图在平移，而是带着真实朝向在转——母球/目标球都维护一个单位四元数，每一步由

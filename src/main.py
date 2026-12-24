@@ -7,8 +7,8 @@ input, rendering, and turn flow. No network access anywhere.
 
 Controls:
   - Ball-in-hand: hold the left button on the cue ball and drag it within the
-    allowed area; it stays draggable until the cue is loaded. A plain click
-    also places it.
+    allowed area; it stays draggable until the cue is loaded. Tapping elsewhere
+    does not place it — the cue only moves by being dragged.
   - Aiming: just move the mouse. The aim is the ray from the cue ball TO the
     cursor, so the cue line and the shot both point where the pointer is.
   - Power: press the left button to lock that direction, then drag BACK along
@@ -46,7 +46,7 @@ FPS = 60
 # on the same clock or the same stroke behaves differently in each.
 ANIM_H = 1.0 / 240.0
 SUBSTEPS_PER_FRAME = 4
-MAX_LAUNCH = 1350.0           # u/s at full pull (same as the web build)
+MAX_LAUNCH = 1550.0           # u/s at full pull (same as the web build; pairs with DAMPING 0.52)
 MIN_LAUNCH = 40.0
 MAX_DRAG = 230.0              # px of pull for full power
 
@@ -224,7 +224,8 @@ class App:
                     self.game.message = "Drag the cue ball to reposition it."
                     return
             # Pressing away from the ball starts loading the cue; placement
-            # locks once the pull has power. A click with no pull still places.
+            # locks once the pull has power. A click with no pull does nothing:
+            # the cue only moves when it is dragged, never by tapping elsewhere.
             self.begin_pull(pos)
             return
         if not self.simulating and self._human_turn():
@@ -281,22 +282,11 @@ class App:
         if self.phase != "play" or not self.pulling:
             return
         self.pulling = False
-        from_pos = self.pull_from
         self.pull_from = None
         if self.power < MIN_LAUNCH * 0.5:
-            # A plain click (not an aborted pull) during ball-in-hand still
-            # places the cue ball, but leaves it draggable until the cue loads.
-            if (self.await_place and self._human_turn() and self.game.ball_in_hand
-                    and from_pos is not None
-                    and math.hypot(pos[0] - from_pos[0], pos[1] - from_pos[1]) < 6.0):
-                wx, wy = self.s2w(*pos)
-                if self.game.place_cue(wx, wy):
-                    self.game.message = ("Cue placed — drag to adjust, "
-                                         "or press away and drag back to shoot.")
-                else:
-                    why = getattr(self.game, "place_refusal", lambda x, y: None)(wx, wy)
-                    if why:
-                        self.game.message = why
+            # Too short to be a shot: drop the pull and leave the cue where it
+            # is. A plain click never places the ball — during ball-in-hand it
+            # only moves by holding the left button on it and dragging.
             return
         cue = self.game.cue()
         if cue is None:
@@ -952,13 +942,14 @@ class App:
             msg = g.message
         elif self.await_place and self._human_turn():
             if getattr(g, "ball_in_hand_kitchen", False):
-                what = "drag the cue ball behind the head string"
+                where = "behind the head string"
             elif self.snooker:
-                what = "drag the cue ball inside the D"
+                where = "inside the D"
             else:
-                what = "drag the cue ball anywhere"
-            msg = (f"Ball in hand — {what}." if self.placing_drag is not None
-                   else f"Ball in hand — {what}, or click a spot; pull to shoot.")
+                where = "anywhere"
+            msg = (f"Ball in hand — drag the cue ball {where}."
+                   if self.placing_drag is not None
+                   else f"Ball in hand — hold the cue ball and drag it {where}; pull to shoot.")
         elif self.pending_bot:
             msg = "Bot is taking its shot…"
         elif self.simulating:

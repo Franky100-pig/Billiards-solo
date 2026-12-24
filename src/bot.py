@@ -80,9 +80,9 @@ def ghost_aim(cue: Ball, target: Ball, pocket: Tuple[float, float],
 
 FRICTION_K = DAMPING
 POWER_MIN = 70.0        # softest usable tap
-POWER_MAX = 1350.0      # hardest break
-BREAK_8BALL = 950.0
-BREAK_SNOOKER = 520.0
+POWER_MAX = 1550.0      # hardest break (pairs with DAMPING 0.52 / MAX_LAUNCH 1550)
+BREAK_8BALL = 1100.0    # 1100 / 0.52 == 950 / 0.45: same spread against more friction
+BREAK_SNOOKER = 600.0   # 600 / 0.52 == 520 / 0.45
 
 
 def power_for_pot(d1: float, d2: float, cut_cos: float = 1.0) -> float:

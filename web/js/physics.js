@@ -54,7 +54,11 @@ const RESTITUTION_CUSHION = 0.72;
 // bloob's `damping: .45` is Matter's frictionAir: v *= (1 - .45)^dt applied
 // per 240 Hz substep, i.e. v *= 0.55 each second. We use the same per-second
 // exponential so distances match: a ball coasts v0 / k units.
-const DAMPING = 0.45;
+// Cloth friction was nudged up 15.6% (0.45 -> 0.52) so balls settle sooner.
+// MAX_LAUNCH on both builds went up by 14.8% (1350 -> 1550) at the same time,
+// which keeps v0 / k (~2980 units at full power) where it was: shots are
+// faster but die quicker, instead of rolling on for ever.
+const DAMPING = 0.52;
 const SLEEP_SPEED = 4.5;          // u/s; below this a ball is parked
 const SOLVER_ITER = 2;            // contact passes per substep
 

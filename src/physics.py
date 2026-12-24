@@ -12,6 +12,9 @@ Reverse-engineering context (see docs/REA_findings.md):
       reachable (see findings §6/§8); we model it as an exponential per-second
       linear decay v *= exp(-damping * dt), which is the physically standard
       interpretation of a damping coefficient and reproduces pool-like roll-off.
+      Ours is raised to 0.52 (~15.6% more cloth friction) together with
+      MAX_LAUNCH 1550 (was 1350): measured full-power coast goes 3428 -> 3592
+      units while the stop time drops 13.1 s -> 11.8 s.
 
 Everything here is reimplemented from scratch. No bloob source/art is used.
 The module is pure Python (no pygame) so the bot can simulate shots headlessly.
@@ -53,7 +56,7 @@ RADIUS_RATIO = 2.0 / 5.0  # I = 2/5 m r^2 for a solid sphere
 INV_RATIO = 1.0 / RADIUS_RATIO
 RESTITUTION_BALL = 0.93
 RESTITUTION_CUSHION = 0.72
-DAMPING = 0.45            # per-second exponential linear decay (modeled; see docstring)
+DAMPING = 0.52            # per-second exponential linear decay (modeled; see docstring)
 SLEEP_SPEED = 4.5         # u/s; below this a ball is parked
 SOLVER_ITER = 20          # bloob uses 20; we resolve overlaps per-substep (cheap at our scale)
 

@@ -74,11 +74,14 @@ function ghostAim(cue, target, pocket, r) {
  * stroke from the geometry gives short, positional strokes for short pots and
  * a full stroke only when the table actually demands one.
  */
-const FRICTION_K = (typeof DAMPING === "number") ? DAMPING : 0.45;
+const FRICTION_K = (typeof DAMPING === "number") ? DAMPING : 0.52;
 const POWER_MIN = 70.0;      // softest usable tap
-const POWER_MAX = 1350.0;    // hardest break
-const BREAK_8BALL = 950.0;
-const BREAK_SNOOKER = 520.0;
+// Paired with DAMPING 0.52 and MAX_LAUNCH 1550: powerForPot scales with
+// FRICTION_K, and the break speeds scale with it too so the rack spreads the
+// same way (1100 / 0.52 == 950 / 0.45, 600 / 0.52 == 520 / 0.45).
+const POWER_MAX = 1550.0;    // hardest break
+const BREAK_8BALL = 1100.0;
+const BREAK_SNOOKER = 600.0;
 
 /**
  * Speed required to send the cue `d1` units to the ghost ball and then the
